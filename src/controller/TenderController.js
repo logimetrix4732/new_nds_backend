@@ -1,20 +1,33 @@
-const Sequelize = require("sequelize");
-const tblTender = require("../models/tender");
-const tblTenderParticipant = require("../models/tenderParticipants");
-const { throwError, Exc } = require("../validation/validation");
-const { createTenderLogFunc } = require("./tenderLog");
+const Sequelize = require('sequelize');
+const tblTender = require('../models/tender');
+const tblTenderParticipant = require('../models/tenderParticipants');
+const { throwError, Exc } = require('../validation/validation');
+const { createTenderLogFunc } = require('./tenderLog');
 // Import the formatDate function
-const { formatDate, formatDateFields } = require("../utils/helper"); // Adjust path as needed
+const { formatDate, formatDateFields } = require('../utils/helper'); // Adjust path as needed
 // Add this import at the top of your file
-const fs = require("fs").promises;
-const path = require("path");
-const XLSX = require("xlsx");
+const fs = require('fs').promises;
+const path = require('path');
+const XLSX = require('xlsx');
 
 // Utility to safely parse date or return null
 const parseDateOrNull = (value) => {
-  if (!value) return null; // agar undefined, null ya empty string hai
+  if (!value || value === 'null' || value === 'undefined' || value === '') {
+    return null;
+  }
+
+  // If it's already a Date object and valid
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return value;
+  }
+
+  // If it's a string that looks like "Invalid date", return null
+  if (typeof value === 'string' && value.toLowerCase().includes('invalid')) {
+    return null;
+  }
+
   const date = new Date(value);
-  return isNaN(date.getTime()) ? null : date; // agar invalid date hai to null bhej do
+  return isNaN(date.getTime()) ? null : date;
 };
 
 // CREATE NEW TENDER
@@ -40,34 +53,34 @@ const createTender = Exc(async (req, res) => {
     return {
       custom: true,
       status: 400,
-      message: "Tender with this reference number already exists.",
+      message: 'Tender with this reference number already exists.',
       data: null,
     };
   }
 
   // Determine TenderType based on file field names
   let tenderType = null;
-  const tenderFile = req.files.find((file) => file.fieldname === "tenderFile");
+  const tenderFile = req.files.find((file) => file.fieldname === 'tenderFile');
   const corrigendumFile = req.files.find(
-    (file) => file.fieldname === "corrigendumFile"
+    (file) => file.fieldname === 'corrigendumFile',
   );
 
   if (tenderFile) {
-    tenderType = "TENDER";
+    tenderType = 'TENDER';
   } else if (corrigendumFile) {
-    tenderType = "CORRIGENDUM";
+    tenderType = 'CORRIGENDUM';
   } else {
-    throwError("Either tenderFile or corrigendumFile is required", 400);
+    throwError('Either tenderFile or corrigendumFile is required', 400);
   }
 
-  const uploadDir = path.join(__dirname, "../../tenderDocs", tenderType);
+  const uploadDir = path.join(__dirname, '../../tenderDocs', tenderType);
 
   // Create directory if it doesn't exist
   try {
     await fs.mkdir(uploadDir, { recursive: true });
   } catch (error) {
-    console.error("Error creating directory:", error);
-    throwError("Failed to create upload directory", 500);
+    console.error('Error creating directory:', error);
+    throwError('Failed to create upload directory', 500);
   }
 
   // Helper: save a single file
@@ -76,7 +89,7 @@ const createTender = Exc(async (req, res) => {
     const filename = `NDDB_${Date.now()}_${Math.random()
       .toString(36)
       .substr(2, 6)}${ext}`;
-    const fullPath = path.join(uploadDir, filename).replace(/\\/g, "/");
+    const fullPath = path.join(uploadDir, filename).replace(/\\/g, '/');
 
     try {
       if (file.buffer) {
@@ -87,8 +100,8 @@ const createTender = Exc(async (req, res) => {
       }
       return `/tenderDocs/${tenderType}/${filename}`;
     } catch (error) {
-      console.error("Error saving file:", error);
-      throwError("Failed to save file", 500);
+      console.error('Error saving file:', error);
+      throwError('Failed to save file', 500);
     }
   };
 
@@ -101,9 +114,9 @@ const createTender = Exc(async (req, res) => {
 
   let newTender;
   let tenderFilePath = null;
-  let CorrigendumFilePath = null; // Changed to capital C to match database schema
+  let CorrigendumFilePath = null;
   let tenderFileName = null;
-  let CorrigendumFileName = null; // Changed to capital C to match database schema
+  let CorrigendumFileName = null;
 
   // Save tender file if present and extract filename
   if (tenderFile) {
@@ -113,20 +126,32 @@ const createTender = Exc(async (req, res) => {
 
   // Save corrigendum file if present and extract filename
   if (corrigendumFile) {
-    CorrigendumFilePath = await saveFile(corrigendumFile); // Changed to capital C
-    CorrigendumFileName = extractFileName(corrigendumFile); // Changed to capital C
+    CorrigendumFilePath = await saveFile(corrigendumFile);
+    CorrigendumFileName = extractFileName(corrigendumFile);
   }
+
+  // Enhanced date parsing with validation
+  const parseDateSafely = (dateValue) => {
+    const parsed = parseDateOrNull(dateValue);
+
+    // Additional check to ensure we don't pass invalid Date objects
+    if (parsed instanceof Date && isNaN(parsed.getTime())) {
+      return null;
+    }
+
+    return parsed;
+  };
 
   newTender = await tblTender.create({
     tenderTitle: tenderTitle || null,
     referenceNo: referenceNo || null,
     description: description || null,
-    startDate: parseDateOrNull(startDate),
+    startDate: parseDateSafely(startDate),
     estimatedValues: estimatedValues || null,
     location: location || null,
-    preBidMeeting: parseDateOrNull(preBidMeeting),
-    lastDateSubmission: parseDateOrNull(lastDateSubmission),
-    bidOpenning: parseDateOrNull(bidOpenning),
+    preBidMeeting: parseDateSafely(preBidMeeting),
+    lastDateSubmission: parseDateSafely(lastDateSubmission),
+    bidOpenning: parseDateSafely(bidOpenning),
     corrigendum: corrigendum || null,
     tenderCard: tenderCard || null,
     tenderType: tenderType,
@@ -136,12 +161,12 @@ const createTender = Exc(async (req, res) => {
     CorrigendumFileName,
   });
 
-  await createTenderLogFunc(user_code, "CREATE", newTender.id);
+  await createTenderLogFunc(user_code, 'CREATE', newTender.id);
 
   return {
     custom: true,
     status: 201,
-    message: "Tender created successfully.",
+    message: 'Tender created successfully.',
     data: newTender,
   };
 });
@@ -155,9 +180,9 @@ const getAllTenders = Exc(async (req, res) => {
       // You can add filters here if needed, e.g., status filters
     },
     attributes: {
-      exclude: ["updatedAt"],
+      exclude: ['updatedAt'],
     },
-    order: [["createdAt", "DESC"]],
+    order: [['createdAt', 'DESC']],
   });
 
   // Alternative approach if you don't have Sequelize associations set up:
@@ -167,10 +192,10 @@ const getAllTenders = Exc(async (req, res) => {
         where: { tenderId: tender.id },
         attributes: {
           exclude: [
-            "password",
-            "confirmPassword",
-            "resetPasswordToken",
-            "resetPasswordExpires",
+            'password',
+            'confirmPassword',
+            'resetPasswordToken',
+            'resetPasswordExpires',
           ],
         },
       });
@@ -186,13 +211,13 @@ const getAllTenders = Exc(async (req, res) => {
         bidOpenning: formatDate(tenderData.bidOpenning),
         participants: participants.length,
       };
-    })
+    }),
   );
 
   return {
     custom: true,
     status: 200,
-    message: "Tenders retrieved successfully.",
+    message: 'Tenders retrieved successfully.',
     data: tendersWithParticipants,
   };
 });
@@ -205,7 +230,7 @@ const getTenderById = Exc(async (req, res) => {
   const tender = await tblTender.findOne({
     where: { id },
     attributes: {
-      exclude: ["updatedAt"],
+      exclude: ['updatedAt'],
     },
   });
 
@@ -213,7 +238,7 @@ const getTenderById = Exc(async (req, res) => {
     return {
       custom: true,
       status: 200,
-      message: "Tender not found.",
+      message: 'Tender not found.',
       data: null,
     };
   }
@@ -223,10 +248,10 @@ const getTenderById = Exc(async (req, res) => {
     where: { tenderId: tender.id },
     attributes: {
       exclude: [
-        "password",
-        "confirmPassword",
-        "resetPasswordToken",
-        "resetPasswordExpires",
+        'password',
+        'confirmPassword',
+        'resetPasswordToken',
+        'resetPasswordExpires',
       ],
     },
   });
@@ -242,33 +267,33 @@ const getTenderById = Exc(async (req, res) => {
   };
 
   let file;
-  if (TenderType === "TENDER") {
+  if (TenderType === 'TENDER') {
     file = {
       path: tender.tenderFilePath,
       name: tender.tenderFileName,
     };
-  } else if (TenderType === "CORRIGENDUM") {
+  } else if (TenderType === 'CORRIGENDUM') {
     file = {
       path: tender.CorrigendumFilePath,
       name: tender.CorrigendumFileName,
     };
   }
 
-  await createTenderLogFunc(user_code, "VIEW", tender.id);
+  await createTenderLogFunc(user_code, 'VIEW', tender.id);
 
   // If TenderType is specified, return file data, otherwise return full tender data with participants
   if (TenderType) {
     return {
       custom: true,
       status: 200,
-      message: "Tender file successfully.",
+      message: 'Tender file successfully.',
       data: file,
     };
   } else {
     return {
       custom: true,
       status: 200,
-      message: "Tender retrieved successfully.",
+      message: 'Tender retrieved successfully.',
       data: tenderWithParticipants,
     };
   }
@@ -296,7 +321,7 @@ const updateTender = Exc(async (req, res) => {
     return {
       custom: true,
       status: 404,
-      message: "Tender not found.",
+      message: 'Tender not found.',
       data: null,
     };
   }
@@ -310,7 +335,7 @@ const updateTender = Exc(async (req, res) => {
       return {
         custom: true,
         status: 400,
-        message: "Another tender with this reference number already exists.",
+        message: 'Another tender with this reference number already exists.',
         data: null,
       };
     }
@@ -318,37 +343,37 @@ const updateTender = Exc(async (req, res) => {
 
   // Determine TenderType based on file field names
   let tenderType = tender.tenderType; // Keep existing type by default
-  const tenderFile = req.files?.find((file) => file.fieldname === "tenderFile");
+  const tenderFile = req.files?.find((file) => file.fieldname === 'tenderFile');
   const corrigendumFile = req.files?.find(
-    (file) => file.fieldname === "corrigendumFile"
+    (file) => file.fieldname === 'corrigendumFile',
   );
 
   // Update tenderType only if new files are provided
   if (tenderFile) {
-    tenderType = "TENDER";
+    tenderType = 'TENDER';
   } else if (corrigendumFile) {
-    tenderType = "CORRIGENDUM";
+    tenderType = 'CORRIGENDUM';
   }
 
   // Helper: save a single file (only if file exists)
   const saveFile = async (file, fileType) => {
     if (!file) return null;
 
-    const uploadDir = path.join(__dirname, "../../tenderDocs", fileType);
+    const uploadDir = path.join(__dirname, '../../tenderDocs', fileType);
 
     // Create directory if it doesn't exist
     try {
       await fs.mkdir(uploadDir, { recursive: true });
     } catch (error) {
-      console.error("Error creating directory:", error);
-      throwError("Failed to create upload directory", 500);
+      console.error('Error creating directory:', error);
+      throwError('Failed to create upload directory', 500);
     }
 
     const ext = path.extname(file.originalname).toLowerCase();
     const filename = `NDDB_${Date.now()}_${Math.random()
       .toString(36)
       .substr(2, 6)}${ext}`;
-    const fullPath = path.join(uploadDir, filename).replace(/\\/g, "/");
+    const fullPath = path.join(uploadDir, filename).replace(/\\/g, '/');
 
     try {
       // Always use buffer if available (for memory storage)
@@ -356,16 +381,16 @@ const updateTender = Exc(async (req, res) => {
         await fs.writeFile(fullPath, file.buffer);
       }
       // Only use file.path if it exists and is a string
-      else if (file.path && typeof file.path === "string") {
+      else if (file.path && typeof file.path === 'string') {
         await fs.copyFile(file.path, fullPath);
         await fs.unlink(file.path);
       } else {
-        throw new Error("No valid file data found");
+        throw new Error('No valid file data found');
       }
       return `/tenderDocs/${fileType}/${filename}`;
     } catch (error) {
-      console.error("Error saving file:", error);
-      throwError("Failed to save file", 500);
+      console.error('Error saving file:', error);
+      throwError('Failed to save file', 500);
     }
   };
 
@@ -379,7 +404,7 @@ const updateTender = Exc(async (req, res) => {
   // Helper: delete a file asynchronously
   const deleteFile = async (filePath) => {
     if (filePath) {
-      const fullPath = path.join(__dirname, "../../", filePath);
+      const fullPath = path.join(__dirname, '../../', filePath);
 
       try {
         // Check if file exists using access() method
@@ -389,12 +414,12 @@ const updateTender = Exc(async (req, res) => {
           await fs.unlink(fullPath);
           console.log(`Deleted file: ${fullPath}`);
         } catch (accessError) {
-          if (accessError.code === "ENOENT") {
+          if (accessError.code === 'ENOENT') {
             console.warn(`File not found: ${fullPath}`);
           } else {
             console.error(
               `Error accessing file ${fullPath}:`,
-              accessError.message
+              accessError.message,
             );
           }
           return; // Exit if file doesn't exist or can't be accessed
@@ -429,7 +454,7 @@ const updateTender = Exc(async (req, res) => {
     }
 
     // Save new tender file and extract filename
-    const tenderFilePath = await saveFile(tenderFile, "TENDER");
+    const tenderFilePath = await saveFile(tenderFile, 'TENDER');
     updateData.tenderFilePath = tenderFilePath;
     updateData.tenderFileName = extractFileName(tenderFile);
   }
@@ -442,19 +467,19 @@ const updateTender = Exc(async (req, res) => {
     }
 
     // Save new corrigendum file and extract filename - use capital 'C' to match database column name
-    const CorrigendumFilePath = await saveFile(corrigendumFile, "CORRIGENDUM");
+    const CorrigendumFilePath = await saveFile(corrigendumFile, 'CORRIGENDUM');
     updateData.CorrigendumFilePath = CorrigendumFilePath; // Capital 'C' here
     updateData.CorrigendumFileName = extractFileName(corrigendumFile); // Capital 'C' here
   }
 
   // Update the tender record
   const updatedTender = await tender.update(updateData);
-  await createTenderLogFunc(user_code, "UPDATE", updatedTender.id);
+  await createTenderLogFunc(user_code, 'UPDATE', updatedTender.id);
 
   return {
     custom: true,
     status: 200,
-    message: "Tender updated successfully.",
+    message: 'Tender updated successfully.',
     data: updatedTender,
   };
 });
@@ -467,7 +492,7 @@ const deleteTender = Exc(async (req, res) => {
     return {
       custom: true,
       status: 404,
-      message: "Tender not found.",
+      message: 'Tender not found.',
       data: null,
     };
   }
@@ -475,7 +500,7 @@ const deleteTender = Exc(async (req, res) => {
   // Helper: delete a file asynchronously
   const deleteFile = async (filePath) => {
     if (filePath) {
-      const fullPath = path.join(__dirname, "../../", filePath);
+      const fullPath = path.join(__dirname, '../../', filePath);
 
       try {
         // Check if file exists using access() method
@@ -485,12 +510,12 @@ const deleteTender = Exc(async (req, res) => {
           await fs.unlink(fullPath);
           console.log(`Deleted file: ${fullPath}`);
         } catch (accessError) {
-          if (accessError.code === "ENOENT") {
+          if (accessError.code === 'ENOENT') {
             console.warn(`File not found: ${fullPath}`);
           } else {
             console.error(
               `Error accessing file ${fullPath}:`,
-              accessError.message
+              accessError.message,
             );
           }
           return; // Exit if file doesn't exist or can't be accessed
@@ -508,18 +533,18 @@ const deleteTender = Exc(async (req, res) => {
       deleteFile(tender.CorrigendumFilePath),
     ]);
   } catch (error) {
-    console.error("Error deleting files:", error);
+    console.error('Error deleting files:', error);
     // Continue with tender deletion even if file deletion fails
   }
 
   // Delete the tender record from database
   await tender.destroy();
-  await createTenderLogFunc(user_code, "DELETE", tender.id);
+  await createTenderLogFunc(user_code, 'DELETE', tender.id);
 
   return {
     custom: true,
     status: 200,
-    message: "Tender deleted successfully.",
+    message: 'Tender deleted successfully.',
     data: null,
   };
 });
@@ -530,26 +555,26 @@ const exportTendersToExcel = Exc(async (req, res) => {
     // Fetch all tender data with all necessary fields
     const tenders = await tblTender.findAll({
       attributes: [
-        "id",
-        "tenderTitle",
-        "referenceNo",
-        "description",
-        "startDate",
-        "estimatedValues",
-        "location",
-        "preBidMeeting",
-        "lastDateSubmission",
-        "bidOpenning",
-        "corrigendum",
-        "tenderCard",
-        "tenderFilePath",
-        "tenderFileName",
-        "CorrigendumFilePath",
-        "CorrigendumFileName",
-        "createdAt",
-        "updatedAt",
+        'id',
+        'tenderTitle',
+        'referenceNo',
+        'description',
+        'startDate',
+        'estimatedValues',
+        'location',
+        'preBidMeeting',
+        'lastDateSubmission',
+        'bidOpenning',
+        'corrigendum',
+        'tenderCard',
+        'tenderFilePath',
+        'tenderFileName',
+        'CorrigendumFilePath',
+        'CorrigendumFileName',
+        'createdAt',
+        'updatedAt',
       ],
-      order: [["createdAt", "DESC"]],
+      order: [['createdAt', 'DESC']],
       raw: true, // Get plain objects instead of model instances
     });
 
@@ -557,7 +582,7 @@ const exportTendersToExcel = Exc(async (req, res) => {
       return res.status(200).json({
         custom: true,
         status: 200,
-        message: "No tender data found.",
+        message: 'No tender data found.',
         data: null,
       });
     }
@@ -565,31 +590,31 @@ const exportTendersToExcel = Exc(async (req, res) => {
     // Prepare data for Excel
     const excelData = tenders.map((tender) => ({
       ID: tender.id,
-      "Tender Title": tender.tenderTitle,
-      "Reference No": tender.referenceNo,
+      'Tender Title': tender.tenderTitle,
+      'Reference No': tender.referenceNo,
       Description: tender.description,
-      "Start Date": tender.startDate
+      'Start Date': tender.startDate
         ? new Date(tender.startDate).toLocaleDateString()
-        : "",
-      "Estimated Value": tender.estimatedValues,
+        : '',
+      'Estimated Value': tender.estimatedValues,
       Location: tender.location,
-      "Pre-Bid Meeting": tender.preBidMeeting
+      'Pre-Bid Meeting': tender.preBidMeeting
         ? new Date(tender.preBidMeeting).toLocaleString()
-        : "",
-      "Last Date Submission": tender.lastDateSubmission
+        : '',
+      'Last Date Submission': tender.lastDateSubmission
         ? new Date(tender.lastDateSubmission).toLocaleDateString()
-        : "",
-      "Bid Opening": tender.bidOpenning
+        : '',
+      'Bid Opening': tender.bidOpenning
         ? new Date(tender.bidOpenning).toLocaleString()
-        : "",
-      "Corrigendum Status": tender.corrigendum,
-      "Tender Card Status": tender.tenderCard,
-      "Tender File Path": tender.tenderFilePath,
-      "Tender File Name": tender.tenderFileName,
-      "Corrigendum File Path": tender.CorrigendumFilePath,
-      "Corrigendum File Name": tender.CorrigendumFileName,
-      "Created At": new Date(tender.createdAt).toLocaleString(),
-      "Updated At": new Date(tender.updatedAt).toLocaleString(),
+        : '',
+      'Corrigendum Status': tender.corrigendum,
+      'Tender Card Status': tender.tenderCard,
+      'Tender File Path': tender.tenderFilePath,
+      'Tender File Name': tender.tenderFileName,
+      'Corrigendum File Path': tender.CorrigendumFilePath,
+      'Corrigendum File Name': tender.CorrigendumFileName,
+      'Created At': new Date(tender.createdAt).toLocaleString(),
+      'Updated At': new Date(tender.updatedAt).toLocaleString(),
     }));
 
     // Create a new workbook
@@ -599,7 +624,7 @@ const exportTendersToExcel = Exc(async (req, res) => {
     const worksheet = XLSX.utils.json_to_sheet(excelData);
 
     // Add worksheet to workbook
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Tenders");
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Tenders');
 
     // Set column widths for better readability
     const colWidths = [
@@ -623,27 +648,27 @@ const exportTendersToExcel = Exc(async (req, res) => {
       { wch: 20 }, // Updated At
     ];
 
-    worksheet["!cols"] = colWidths;
+    worksheet['!cols'] = colWidths;
 
     // Set response headers for file download
     res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
     res.setHeader(
-      "Content-Disposition",
-      `attachment; filename=tenders_export_${Date.now()}.xlsx`
+      'Content-Disposition',
+      `attachment; filename=tenders_export_${Date.now()}.xlsx`,
     );
 
     // Generate buffer and send response
-    const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
     res.send(buffer);
   } catch (error) {
-    console.error("Error exporting tenders to Excel:", error);
+    console.error('Error exporting tenders to Excel:', error);
     return res.status(500).json({
       custom: true,
       status: 500,
-      message: "Internal server error while exporting data.",
+      message: 'Internal server error while exporting data.',
       data: null,
     });
   }
