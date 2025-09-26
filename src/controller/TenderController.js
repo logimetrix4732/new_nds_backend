@@ -355,6 +355,18 @@ const updateTender = Exc(async (req, res) => {
     tenderType = 'CORRIGENDUM';
   }
 
+  // Enhanced date parsing with validation
+  const parseDateSafely = (dateValue) => {
+    const parsed = parseDateOrNull(dateValue);
+
+    // Additional check to ensure we don't pass invalid Date objects
+    if (parsed instanceof Date && isNaN(parsed.getTime())) {
+      return null;
+    }
+
+    return parsed;
+  };
+
   // Helper: save a single file (only if file exists)
   const saveFile = async (file, fileType) => {
     if (!file) return null;
@@ -430,19 +442,31 @@ const updateTender = Exc(async (req, res) => {
     }
   };
 
+  // Prepare update data with safe date parsing
   const updateData = {
-    tenderTitle,
-    referenceNo,
-    description,
-    startDate,
-    estimatedValues,
-    location,
-    preBidMeeting,
-    lastDateSubmission,
-    bidOpenning,
-    corrigendum,
-    tenderCard,
-    tenderType, // Include the determined tenderType
+    tenderTitle: tenderTitle !== undefined ? tenderTitle : tender.tenderTitle,
+    referenceNo: referenceNo !== undefined ? referenceNo : tender.referenceNo,
+    description: description !== undefined ? description : tender.description,
+    startDate:
+      startDate !== undefined ? parseDateSafely(startDate) : tender.startDate,
+    estimatedValues:
+      estimatedValues !== undefined ? estimatedValues : tender.estimatedValues,
+    location: location !== undefined ? location : tender.location,
+    preBidMeeting:
+      preBidMeeting !== undefined
+        ? parseDateSafely(preBidMeeting)
+        : tender.preBidMeeting,
+    lastDateSubmission:
+      lastDateSubmission !== undefined
+        ? parseDateSafely(lastDateSubmission)
+        : tender.lastDateSubmission,
+    bidOpenning:
+      bidOpenning !== undefined
+        ? parseDateSafely(bidOpenning)
+        : tender.bidOpenning,
+    corrigendum: corrigendum !== undefined ? corrigendum : tender.corrigendum,
+    tenderCard: tenderCard !== undefined ? tenderCard : tender.tenderCard,
+    tenderType: tenderType, // Include the determined tenderType
   };
 
   // Handle file updates
@@ -471,6 +495,23 @@ const updateTender = Exc(async (req, res) => {
     updateData.CorrigendumFilePath = CorrigendumFilePath; // Capital 'C' here
     updateData.CorrigendumFileName = extractFileName(corrigendumFile); // Capital 'C' here
   }
+
+  // Clean up: if fields are explicitly set to empty string, set them to null
+  const fieldsToClean = [
+    'tenderTitle',
+    'referenceNo',
+    'description',
+    'estimatedValues',
+    'location',
+    'corrigendum',
+    'tenderCard',
+  ];
+
+  fieldsToClean.forEach((field) => {
+    if (updateData[field] === '') {
+      updateData[field] = null;
+    }
+  });
 
   // Update the tender record
   const updatedTender = await tender.update(updateData);
